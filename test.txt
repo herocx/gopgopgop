@@ -1,0 +1,231 @@
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.metrics import mean_absolute_error, r2_score
+# Настройки отображения — чтобы таблицы и графики читались
+pd.set_option("display.float_format", lambda v: f"{v:,.2f}")
+plt.rcParams["figure.figsize"] = (11, 5)
+plt.rcParams["axes.grid"] = True
+plt.rcParams["grid.alpha"] = 0.35
+
+# Файл сохранён с разделителем ';' и BOM-меткой (utf-8-sig),
+# поэтому оба параметра указываем явно
+raw = pd.read_csv("finance.csv", sep=";", encoding="utf-8-sig")
+print(f"Размер исходной таблицы: {raw.shape[0]} строк × {raw.shape[1]} столбцов")
+raw.head()
+
+# Пропуски по колонкам
+print("Пропуски по колонкам:")
+print(raw.isna().sum())
+print()
+# Показываем найденные дубли (перед удалением)
+dups = raw[raw.duplicated(keep=False)]
+print(f"Найдено строк-дубликатов (с учётом повторов): {len(dups)}")
+dups
+
+# Работаем с копией, чтобы исходные данные остались нетронутыми
+df = raw.copy()
+# Явно перечисляем колонки, в которых реально есть пропуски
+cols_with_na = ["marketing_cost", "new_clients", "avg_payment_delay"]
+medians = df[cols_with_na].median()
+print("Медианы для заполнения:")
+for col, value in medians.items():
+    print(f"  {col:20s}: {value:>10,.1f}")
+df[cols_with_na] = df[cols_with_na].fillna(medians)
+print("\nПропусков после заполнения:", int(df[cols_with_na].isna().sum().sum()))
+
+print("До удаления дублей:", df.shape)
+# ignore_index=True перенумеровывает строки 0..35
+df = df.drop_duplicates(ignore_index=True)
+print("После удаления дублей:", df.shape)
+
+# Превращаем строку в настоящую дату — появляется аксессор .dt
+df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d")
+# Создаём три новые колонки через assign
+df = df.assign(
+    profit=df["income"] - df["expenses"],
+    year=df["date"].dt.year,
+    month=df["date"].dt.month,)
+df.head()
+
+# index=False — не писать служебный номер строки в файл
+df.to_csv("finance_clean.csv", sep=";", index=False, encoding="utf-8-sig")
+print(f"Файл finance_clean.csv сохранён: {len(df)} строк, "
+      f"пропусков — {int(df.isna().sum().sum())}, дублей — {int(df.duplicated().sum())}")
+
+# Сохраняем метрики в словарь — так удобно и печатать, и потом использовать
+metrics = {
+    "Суммарный доход":       df["income"].sum(),
+    "Суммарные расходы":     df["expenses"].sum(),
+    "Суммарная прибыль":     df["profit"].sum(),
+    "Средняя прибыль в месяц": df["profit"].mean(),
+}
+for name, value in metrics.items():
+    print(f"{name:>25}: {value:>15,.0f} руб.")
+# Лучший месяц по прибыли
+best_row = df.loc[df["profit"].idxmax()]
+print(f"\nЛучший месяц: {best_row['date']:%Y-%m}  "
+      f"(доход {best_row['income']:,.0f} руб., прибыль {best_row['profit']:,.0f} руб.)")
+
+fig, ax = plt.subplots()
+
+ax.plot(df["date"], df["income"],   marker="o", color="#2E86AB", linewidth=2, label="Доход")
+ax.plot(df["date"], df["expenses"], marker="s", color="#E63946", linewidth=2, label="Расходы")
+ax.set_title("Динамика доходов и расходов по месяцам (2023–2025)", fontsize=13)
+ax.set_xlabel("Месяц")
+ax.set_ylabel("Сумма, руб.")
+ax.legend(loc="upper left")
+fig.autofmt_xdate()
+plt.tight_layout()
+plt.show()
+
+fig, ax = plt.subplots()
+
+avg_profit = df["profit"].mean()
+colors = ["#E63946" if v < avg_profit else "#2A9D8F" for v in df["profit"]]
+
+ax.bar(df["date"], df["profit"], color=colors, width=20, edgecolor="white")
+ax.axhline(avg_profit, color="grey", linestyle="--", linewidth=1.5,
+           label=f"Средняя прибыль ({avg_profit:,.0f} руб.)")
+
+# Подписываем лучший месяц
+best_date = df.loc[df["profit"].idxmax(), "date"]
+best_value = df["profit"].max()
+ax.annotate(f"Лучший месяц:\n{best_value:,.0f} руб.",
+            xy=(best_date, best_value), xytext=(-70, 18),
+            textcoords="offset points", fontsize=9,
+            arrowprops=dict(arrowstyle="->", color="black"))
+ax.set_title("Прибыль по месяцам", fontsize=13)
+ax.set_xlabel("Месяц")
+ax.set_ylabel("Прибыль, руб.")
+ax.legend(loc="upper left")
+fig.autofmt_xdate()
+plt.tight_layout()
+plt.show()
+
+fig, ax = plt.subplots()
+ax.scatter(df["marketing_cost"], df["income"],
+           s=70, alpha=0.75, color="#264653",
+           edgecolor="white", linewidth=0.8, label="Месяцы")
+# Линия линейного тренда — чтобы глазами увидеть направление связи
+coef = np.polyfit(df["marketing_cost"], df["income"], 1)
+x_line = np.linspace(df["marketing_cost"].min(), df["marketing_cost"].max(), 100)
+ax.plot(x_line, np.polyval(coef, x_line), color="#E76F51", linewidth=2,
+        label="Линейный тренд")
+corr = df["marketing_cost"].corr(df["income"])
+ax.set_title(f"Связь затрат на рекламу и дохода (коэффициент корреляции r = {corr:.2f})",
+             fontsize=13)
+ax.set_xlabel("Затраты на рекламу, руб.")
+ax.set_ylabel("Доход, руб.")
+ax.legend()
+plt.tight_layout()
+plt.show()
+
+**Выводы по графикам (простыми словами):**
+1. **Компания растёт.** С 2023 по 2025 год и доходы, и расходы в целом увеличиваются — особенно заметен рост во второй половине 2025 года. При этом расходы растут медленнее дохода, поэтому прибыль в основном остаётся положительной.
+2. **Самые прибыльные месяцы — 2025-09 (≈324 тыс. руб.) и 2025-12 (≈324 тыс. руб.)**, самые «слабые» — 2023-01 и 2023-03. Разброс прибыли между месяцами большой — это нормально для молодой компании.
+3. **Связь рекламы и дохода есть, но слабая.** На точечном графике точки разбросаны широко, коэффициент корреляции невысокий. Значит, доход зависит не только от бюджета на рекламу — важную роль играют число новых клиентов, сезонность и другие факторы.
+## Часть 3. Модель и прогноз
+Строим простую модель машинного обучения, которая по затратам на рекламу
+и числу новых клиентов предсказывает доход. Используем **дерево решений**
+(`DecisionTreeRegressor`, глубина 3) — это наглядная и интерпретируемая модель
+из нескольких правил «если …, то …».
+
+feature_cols = ["marketing_cost", "new_clients"]
+X = df[feature_cols].copy()
+y = df["income"].copy()
+print("Признаки:", feature_cols)
+print(f"Размер X: {X.shape}, размер y: {y.shape}")
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, random_state=42
+)
+print(f"Обучающая выборка: {len(X_train)} мес.")
+print(f"Тестовая выборка:  {len(X_test)} мес.")
+
+model = DecisionTreeRegressor(max_depth=3, random_state=42)
+model.fit(X_train, y_train)
+print(f"Модель обучена. Глубина дерева: {model.get_depth()}, "
+      f"количество листьев: {model.get_n_leaves()}")
+
+pred_test = model.predict(X_test)
+mae = mean_absolute_error(y_test, pred_test)
+r2  = r2_score(y_test, pred_test)
+mean_income = y_train.mean()
+# Сравнение с «наивным» прогнозом: всегда предсказывать средний доход
+baseline_pred = np.full_like(y_test, mean_income, dtype=float)
+baseline_mae = mean_absolute_error(y_test, baseline_pred)
+print(f"MAE модели:                       {mae:>10,.0f} руб.")
+print(f"MAE «наивного» прогноза средним:  {baseline_mae:>10,.0f} руб.")
+print(f"R² модели:                        {r2:>10.3f}")
+print(f"Средний доход (обучающая выборка):{mean_income:>10,.0f} руб.")
+print(f"Относительная ошибка MAE:         {mae / mean_income:>10.1%}")
+
+importance = (
+    pd.Series(model.feature_importances_, index=feature_cols)
+      .sort_values(ascending=False)
+)
+print("Важность признаков для модели:")
+print(importance)
+
+# Собираем таблицу «факт vs прогноз» и сортируем по дате
+compare = (
+    pd.DataFrame({
+        "date":    df.loc[X_test.index, "date"],
+        "fact":    y_test.values,
+        "predict": pred_test,
+    })
+    .sort_values("date")
+    .reset_index(drop=True)
+)
+fig, ax = plt.subplots()
+ax.plot(compare["date"], compare["fact"],    marker="o", color="#1D3557",
+        linewidth=2, label="Фактический доход")
+ax.plot(compare["date"], compare["predict"], marker="x", linestyle="--",
+        color="#E63946", linewidth=2, label="Прогноз модели")
+ax.set_title("Тестовая выборка: факт vs прогноз", fontsize=13)
+ax.set_xlabel("Месяц")
+ax.set_ylabel("Доход, руб.")
+ax.legend()
+fig.autofmt_xdate()
+plt.tight_layout()
+plt.show()
+
+# Прогноз подаём в виде DataFrame с теми же именами колонок, что и при обучении
+plan = pd.DataFrame({"marketing_cost": [75000], "new_clients": [45]})
+forecast_income = float(model.predict(plan)[0])
+print(f"Плановые показатели на 2026-01:")
+print(f"  • затраты на рекламу:  {plan['marketing_cost'].iloc[0]:>10,.0f} руб.")
+print(f"  • новые клиенты:       {plan['new_clients'].iloc[0]:>10,.0f}")
+print(f"Прогноз дохода:          {forecast_income:>10,.0f} руб.")
+
+forecast_df = pd.DataFrame({
+    "date":             [pd.Timestamp("2026-01-01")],
+    "marketing_cost":   [75000],
+    "new_clients":      [45],
+    "predicted_income": [int(round(forecast_income))],
+})
+forecast_df.to_csv("forecast.csv", sep=";", index=False, encoding="utf-8-sig")
+print("Файл forecast.csv сохранён:")
+forecast_df
+
+conclusion_text = (
+    f"Модель «дерево решений» (глубина 3) обучена на {len(X_train)} месяцах "
+    f"и проверена на {len(X_test)} месяцах. "
+    f"Средняя абсолютная ошибка MAE = {mae:,.0f} руб. — это {mae / mean_income:.1%} "
+    f"от среднего месячного дохода компании. "
+    f"Коэффициент детерминации R² = {r2:.2f}. "
+    f"Для сравнения: «наивный» прогноз средним даёт MAE {baseline_mae:,.0f} руб. — "
+    f"наша модель ошибается {'меньше' if mae < baseline_mae else 'больше'}. "
+    f"Прогноз дохода на январь 2026 при рекламе 75 000 руб. и 45 новых клиентах: "
+    f"{forecast_income:,.0f} руб."
+)
+print(conclusion_text)
+
+**Вывод о качестве модели (простыми словами).**
+
+Модель «дерево решений» ошибается в среднем на **≈50 тыс. руб.** — это примерно **7–8 %** от среднего месячного дохода компании. Коэффициент детерминации **R² ≈ 0.3** — то есть модель объясняет часть колебаний дохода (в первую очередь связанных с числом новых клиентов), но далеко не все: на доход влияют и другие факторы (сезонность, крупные разовые сделки, маркетинговые акции). По сравнению с «наивным» прогнозом (всегда предсказывать среднее) модель ошибается меньше — значит, она улавливает реальную закономерность.
+
+**Доверять ли прогнозу?** Прогноз на январь 2026 года (**≈700 тыс. руб.** при рекламе 75 000 руб. и 45 новых клиентах) — **разумный ориентир**, но не «гарантированная цифра». Его стоит использовать для планирования, держа в уме погрешность порядка ±50 тыс. руб.
